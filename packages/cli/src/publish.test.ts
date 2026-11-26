@@ -46,7 +46,7 @@ afterAll(async () => {
   await Promise.all(dirs.map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-const makeDist = async () => {
+const makeDist = async (androidExtras: ReadonlyArray<{ path: string; ext: string; content: string }> = []) => {
   const dir = await mkdtemp(path.join(tmpdir(), "ota-cli-"));
   dirs.push(dir);
   await mkdir(path.join(dir, "_expo/static/js/ios"), { recursive: true });
@@ -55,6 +55,7 @@ const makeDist = async () => {
   await writeFile(path.join(dir, "_expo/static/js/ios/index.hbc"), iosBundle);
   await writeFile(path.join(dir, "_expo/static/js/android/index.hbc"), androidBundle);
   await writeFile(path.join(dir, "assets/logo"), image);
+  for (const extra of androidExtras) await writeFile(path.join(dir, extra.path), extra.content);
   await writeFile(
     path.join(dir, "metadata.json"),
     JSON.stringify({
@@ -62,7 +63,10 @@ const makeDist = async () => {
       bundler: "metro",
       fileMetadata: {
         ios: { bundle: "_expo/static/js/ios/index.hbc", assets: [{ path: "assets/logo", ext: "png" }] },
-        android: { bundle: "_expo/static/js/android/index.hbc", assets: [{ path: "assets/logo", ext: "png" }] },
+        android: {
+          bundle: "_expo/static/js/android/index.hbc",
+          assets: [{ path: "assets/logo", ext: "png" }, ...androidExtras.map(({ path, ext }) => ({ path, ext }))],
+        },
       },
     }),
   );
@@ -307,6 +311,32 @@ describe("publish", () => {
     expect(body["updates"].ios.assets).toEqual([
       { hash: sha(image), key: md5(image), contentType: "image/png", fileExtension: ".png" },
     ]);
+  });
+
+  it("types DOM component bundles and pages so the edge compresses them", async () => {
+    const domBundle = "var __BUNDLE_START_TIME__=0;";
+    const domPage = "<!DOCTYPE html><html></html>";
+    const animation = "lottie zip bytes";
+    const dist = await makeDist([
+      { path: "assets/dom", ext: "js", content: domBundle },
+      { path: "assets/page", ext: "html", content: domPage },
+      { path: "assets/anim", ext: "lottie", content: animation },
+    ]);
+    const { server, calls } = makeServer([sha(domBundle), sha(domPage), sha(animation)]);
+
+    await publish(options(dist, server));
+
+    const typeOf = (content: string) =>
+      calls.find((call) => call.method === "PUT" && call.url.endsWith(sha(content)))?.contentType;
+    expect(typeOf(domBundle)).toBe("application/javascript");
+    expect(typeOf(domPage)).toBe("text/html");
+    expect(typeOf(animation)).toBe("application/octet-stream");
+    expect(groupBody(calls)["updates"].android.assets).toContainEqual({
+      hash: sha(domBundle),
+      key: md5(domBundle),
+      contentType: "application/javascript",
+      fileExtension: ".js",
+    });
   });
 
   it("sends a group for both platforms and omits rolloutPercent unless asked", async () => {

@@ -23,6 +23,14 @@ const contentTypes: Record<string, string> = {
   mp4: "video/mp4",
   wav: "audio/wav",
   txt: "text/plain",
+  // Text assets (DOM component bundles and pages) must carry their real type:
+  // Cloudflare compresses only these at the edge, never application/octet-stream.
+  js: "application/javascript",
+  mjs: "application/javascript",
+  html: "text/html",
+  htm: "text/html",
+  css: "text/css",
+  xml: "application/xml",
 };
 
 interface StoredAsset {
